@@ -1,13 +1,9 @@
 from app.services.medical_record_service import get_all_medical_records
 
 
-def generate_timeline(user_id: str):
+def generate_timeline(patient_id: str):
 
-    records = get_all_medical_records(user_id)
-
-    # Keep your existing timeline logic below this line
-
-    # keep the rest of your existing timeline logic here
+    records = get_all_medical_records(patient_id)
 
     timeline = []
 

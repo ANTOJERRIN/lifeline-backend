@@ -34,7 +34,8 @@ def register(user: RegisterRequest):
         .insert({
             "email": user.email,
             "password_hash": hash_password(user.password),
-            "name": user.name
+            "name": user.name,
+            "role": user.role
         })
         .execute()
     )
@@ -75,7 +76,8 @@ def login(user: LoginRequest):
     token = create_access_token(
         {
             "sub": db_user["email"],
-            "user_id": db_user["id"]
+            "user_id": db_user["id"],
+            "role": db_user["role"]
         }
     )
 

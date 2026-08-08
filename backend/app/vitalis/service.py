@@ -4,16 +4,16 @@ from app.ai.providers.groq_provider import generate
 
 
 def generate_vitalis_response(
-    user_id: int,
+    patient_id: str,
     question: str,
 ):
 
-    records = get_all_medical_records(user_id)
+    records = get_all_medical_records(patient_id)
 
     if not records:
         return "No medical records found."
 
-    summary = generate_summary(user_id)
+    summary = generate_summary(patient_id)
 
     context = f"""
 Patient Medical Summary:

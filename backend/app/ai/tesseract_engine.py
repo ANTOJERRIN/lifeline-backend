@@ -1,10 +1,15 @@
+import sys
 from pathlib import Path
 
 from PIL import Image
 import pytesseract
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
+
+# On Windows, pytesseract cannot find Tesseract via PATH by default.
+# On Linux (Railway/production), Tesseract is on PATH — no override needed.
+if sys.platform == "win32":
+    pytesseract.pytesseract.tesseract_cmd = (
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+    )
 
 def extract_text(file_path: str) -> tuple[str, float]:
     """

@@ -3,9 +3,9 @@ from app.ai.providers.groq_provider import generate
 from app.ai.prompts import DOCTOR_SUMMARY_PROMPT
 
 
-def generate_summary(user_id: int):
+def generate_summary(patient_id: str):
 
-    records = get_all_medical_records(user_id)
+    records = get_all_medical_records(patient_id)
 
     if not records:
         return "No medical records found."
