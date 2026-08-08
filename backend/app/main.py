@@ -1,6 +1,11 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 from app.config.settings import settings
 from app.utils.logger import logger
+from app.utils.limiter import limiter
 from app.database.supabase import supabase
 from app.api.upload import router as upload_router
 from app.timeline.routes import router as timeline_router
@@ -11,6 +16,28 @@ from app.patients.routes import patients_router, patient_otp_router
 from app.consent.routes import consent_router
 
 app = FastAPI(title="Lifeline Backend")
+
+# ──────────────────────────────────────────────
+# CORS
+# Add the deployed frontend URL here when provided by the frontend team.
+# ──────────────────────────────────────────────
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://localhost:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ──────────────────────────────────────────────
+# Rate limiting (slowapi)
+# ──────────────────────────────────────────────
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 app.include_router(auth_router)
 app.include_router(upload_router)

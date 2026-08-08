@@ -1,12 +1,14 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.auth.schemas import RegisterRequest
-from app.auth.security import hash_password
+from app.auth.schemas import LoginRequest, RegisterRequest, TokenResponse
+from app.auth.security import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    verify_password,
+)
 from app.database.supabase import supabase
-from app.auth.schemas import LoginRequest, TokenResponse
-from app.auth.security import verify_password, create_access_token
-from fastapi import Depends
-from app.auth.security import get_current_user
+from app.utils.limiter import limiter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -47,7 +49,8 @@ def register(user: RegisterRequest):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(user: LoginRequest):
+@limiter.limit("10/minute")
+def login(request: Request, user: LoginRequest):
 
     # Find user by email
     result = (

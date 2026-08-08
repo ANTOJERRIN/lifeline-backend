@@ -1,16 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.auth.security import require_staff, create_access_token
+from app.auth.security import create_access_token, require_staff
 from app.config.settings import settings
 from app.patients import service as patient_service
 from app.patients.schemas import (
     CreatePatientRequest,
-    PatientResponse,
     OtpRequestRequest,
     OtpRequestResponse,
     OtpVerifyRequest,
     OtpVerifyResponse,
+    PatientResponse,
 )
+from app.utils.limiter import limiter
 
 # ──────────────────────────────────────────────
 # Router 1: /patients — staff-only CRUD
@@ -84,7 +85,8 @@ patient_otp_router = APIRouter(
 
 
 @patient_otp_router.post("/request-otp", response_model=OtpRequestResponse)
-def request_otp(body: OtpRequestRequest):
+@limiter.limit("5/minute")
+def request_otp(request: Request, body: OtpRequestRequest):
     """Request an OTP for patient login.
 
     No authentication required — the patient identifies themselves by code.
@@ -105,7 +107,8 @@ def request_otp(body: OtpRequestRequest):
 
 
 @patient_otp_router.post("/verify-otp", response_model=OtpVerifyResponse)
-def verify_otp(body: OtpVerifyRequest):
+@limiter.limit("10/minute")
+def verify_otp(request: Request, body: OtpVerifyRequest):
     """Verify an OTP and issue a short-lived patient session JWT.
 
     No authentication required.
