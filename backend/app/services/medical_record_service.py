@@ -42,17 +42,28 @@ def save_medical_record(record: dict):
 
 
 def get_all_medical_records(patient_id: str):
-    """Return all medical records for a patient, newest first."""
+    """Return all medical records for a patient, newest first.
+
+    Joins the users table on uploaded_by to include uploader_name.
+    The join is a LEFT JOIN so records with no uploaded_by return
+    uploader_name=None instead of being dropped.
+    """
     response = (
         supabase
         .table("medical_records")
-        .select("*")
+        .select("*, users!uploaded_by(name)")
         .eq("patient_id", patient_id)
         .order("created_at", desc=True)
         .execute()
     )
 
-    return response.data
+    records = []
+    for row in response.data:
+        users_join = row.pop("users", None)
+        row["uploader_name"] = users_join["name"] if users_join else None
+        records.append(row)
+
+    return records
 
 
 # ──────────────────────────────────────────────
