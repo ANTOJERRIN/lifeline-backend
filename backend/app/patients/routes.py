@@ -1,7 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.auth.security import create_access_token, require_staff
+from app.auth.schemas import TokenResponse
+from app.auth.security import (
+    create_access_token,
+    hash_password,
+    require_patient,
+    require_staff,
+    verify_password,
+)
 from app.config.settings import settings
+from app.database.supabase import supabase
 from app.patients import service as patient_service
 from app.patients.schemas import (
     CreatePatientRequest,
@@ -9,6 +17,10 @@ from app.patients.schemas import (
     OtpRequestResponse,
     OtpVerifyRequest,
     OtpVerifyResponse,
+    PatientLoginRequest,
+    PatientProfileResponse,
+    PatientProfileUpdate,
+    PatientRegisterRequest,
     PatientResponse,
 )
 from app.utils.limiter import limiter
@@ -137,3 +149,100 @@ def verify_otp(request: Request, body: OtpVerifyRequest):
         token_type="bearer",
         expires_in_minutes=settings.PATIENT_JWT_EXPIRE_MINUTES,
     )
+
+
+@patient_otp_router.post("/register", response_model=PatientProfileResponse)
+def patient_register(body: PatientRegisterRequest):
+    """Claim a patient account with LFL code + chosen password.
+
+    Public — no authentication required.
+    - 404 if the LFL code is not recognised
+    - 409 if the account is already claimed (password already set)
+    """
+    patient = patient_service.get_patient_by_code(body.lfl_code)
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if patient.get("password_hash"):
+        raise HTTPException(status_code=409, detail="Account already claimed")
+
+    supabase.table("patients").update(
+        {"password_hash": hash_password(body.password)}
+    ).eq("id", patient["id"]).execute()
+
+    patient.pop("password_hash", None)
+    # Ensure JSONB defaults are present for the response model
+    patient.setdefault("emergency_contacts", [])
+    patient.setdefault("conditions", [])
+    return patient
+
+
+@patient_otp_router.post("/login", response_model=TokenResponse)
+def patient_login(body: PatientLoginRequest):
+    """Authenticate a patient with LFL code + password and issue a JWT.
+
+    Public — no authentication required.
+    - 401 if the LFL code is not found, account is unclaimed, or password is wrong
+    Token expiry: JWT_EXPIRE_MINUTES (60 min), same as staff — not the 15-min OTP token.
+    """
+    patient = patient_service.get_patient_by_code(body.lfl_code)
+    if patient is None or not patient.get("password_hash"):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    if not verify_password(body.password, patient["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    token = create_access_token(
+        data={
+            "sub": patient["patient_code"],
+            "patient_id": patient["id"],
+            "role": "patient",
+        },
+        expire_minutes=settings.JWT_EXPIRE_MINUTES,
+    )
+
+    return {"access_token": token, "token_type": "bearer"}
+
+
+@patient_otp_router.get("/profile", response_model=PatientProfileResponse)
+def get_patient_profile(current_user: dict = Depends(require_patient)):
+    """Return the full profile for the authenticated patient.
+
+    Requires a patient JWT (role='patient').
+    Uses patient_id from the token — no query param needed.
+    """
+    patient = patient_service.get_patient_by_id(current_user["patient_id"])
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
+    patient.pop("password_hash", None)
+    patient.setdefault("emergency_contacts", [])
+    patient.setdefault("conditions", [])
+    return patient
+
+
+@patient_otp_router.patch("/profile", response_model=PatientProfileResponse)
+def update_patient_profile(
+    body: PatientProfileUpdate,
+    current_user: dict = Depends(require_patient),
+):
+    """Partially update the authenticated patient's profile.
+
+    Requires a patient JWT (role='patient').
+    Only fields explicitly provided in the body are updated.
+    """
+    updates = body.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields provided")
+
+    result = (
+        supabase.table("patients")
+        .update(updates)
+        .eq("id", current_user["patient_id"])
+        .execute()
+    )
+
+    patient = result.data[0]
+    patient.pop("password_hash", None)
+    patient.setdefault("emergency_contacts", [])
+    patient.setdefault("conditions", [])
+    return patient

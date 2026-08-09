@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel, EmailStr, field_validator
 
 
@@ -6,6 +8,9 @@ class RegisterRequest(BaseModel):
     password: str
     name: str
     role: str
+    specialization: Optional[str] = None
+    med_reg_no: Optional[str] = None
+    phone: Optional[str] = None
 
     @field_validator("role")
     @classmethod

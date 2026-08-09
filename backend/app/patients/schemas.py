@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel
 
 
@@ -16,6 +18,41 @@ class PatientResponse(BaseModel):
     phone: str
     date_of_birth: str | None
     created_at: str
+
+
+class PatientProfileResponse(BaseModel):
+    """Full patient profile — returned by /patient/profile."""
+    id: str
+    patient_code: str
+    name: str
+    phone: str | None
+    email: str | None
+    date_of_birth: str | None
+    blood_group: str | None
+    emergency_contacts: list[Any]
+    conditions: list[Any]
+    created_at: str
+
+
+class PatientRegisterRequest(BaseModel):
+    """Body for POST /patient/register — patient claims their account."""
+    lfl_code: str
+    password: str
+
+
+class PatientLoginRequest(BaseModel):
+    """Body for POST /patient/login — patient authenticates with LFL code + password."""
+    lfl_code: str
+    password: str
+
+
+class PatientProfileUpdate(BaseModel):
+    """Body for PATCH /patient/profile — partial update of patient profile fields."""
+    blood_group: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    emergency_contacts: list[Any] | None = None
+    conditions: list[Any] | None = None
 
 
 class OtpRequestRequest(BaseModel):
