@@ -1,6 +1,6 @@
 from typing import Optional
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, field_validator, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -9,6 +9,7 @@ class RegisterRequest(BaseModel):
     name: str
     role: str
     specialization: Optional[str] = None
+    # Nullable at DB level; required for role='doctor' by the validator below.
     med_reg_no: Optional[str] = None
     phone: Optional[str] = None
 
@@ -19,6 +20,19 @@ class RegisterRequest(BaseModel):
         if v not in allowed:
             raise ValueError(f"role must be one of: {', '.join(sorted(allowed))}")
         return v
+
+    @model_validator(mode="after")
+    def med_reg_no_required_for_doctors(self) -> "RegisterRequest":
+        """Doctors must supply a medical registration number.
+
+        Clerks do not require one.  The DB column is nullable to support clerks,
+        but the application layer enforces presence for the 'doctor' role here.
+        """
+        if self.role == "doctor" and not self.med_reg_no:
+            raise ValueError(
+                "med_reg_no is required for doctors"
+            )
+        return self
 
 
 class LoginRequest(BaseModel):

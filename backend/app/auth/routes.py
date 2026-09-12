@@ -8,19 +8,21 @@ from app.auth.security import (
     verify_password,
 )
 from app.database.supabase import supabase
+from app.services.audit_service import write_access_log
 from app.utils.limiter import limiter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-@router.post("/register")
+@router.post("/register", status_code=201)
 def register(user: RegisterRequest):
 
     # Check if email already exists
     existing = (
         supabase.table("users")
-        .select("*")
+        .select("id")
         .eq("email", user.email)
+        .limit(1)
         .execute()
     )
 
@@ -30,36 +32,9 @@ def register(user: RegisterRequest):
             detail="Email already registered"
         )
 
-    # Doctor: validate med_reg_no against registry
-    if user.role == "doctor":
-        if not user.med_reg_no:
-            raise HTTPException(
-                status_code=400,
-                detail="med_reg_no is required for doctors"
-            )
-        reg = (
-            supabase.table("medical_registry")
-            .select("reg_no, claimed")
-            .eq("reg_no", user.med_reg_no)
-            .limit(1)
-            .execute()
-        )
-        if not reg.data:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid med_reg_no"
-            )
-        if reg.data[0]["claimed"]:
-            raise HTTPException(
-                status_code=400,
-                detail="med_reg_no already claimed"
-            )
-        # Mark as claimed
-        supabase.table("medical_registry").update(
-            {"claimed": True}
-        ).eq("reg_no", user.med_reg_no).execute()
-
-    # Build insert payload — only include optional fields when provided
+    # Build insert payload.
+    # med_reg_no is always persisted for doctors (enforced by RegisterRequest
+    # model_validator); it is omitted for clerks who do not supply one.
     insert_payload: dict = {
         "email": user.email,
         "password_hash": hash_password(user.password),
@@ -122,49 +97,52 @@ def login(request: Request, user: LoginRequest):
         }
     )
 
+    # Persist login audit event.  Action label is role-dynamic: doctor_login / clerk_login.
+    # Only fires on successful authentication — wrong-password attempts are rejected above.
+    # Never stores the password or the JWT.
+    write_access_log(
+        actor_role=db_user["role"],
+        action=f"{db_user['role']}_login",
+        actor_user_id=db_user["id"],
+        metadata={"email": db_user["email"]},
+    )
+
     return {
         "access_token": token,
         "token_type": "bearer"
     }
 
 
-@router.get("/verify-registration")
-def verify_registration(med_reg_no: str):
-    """Public endpoint — check whether a medical registration number is valid and unclaimed.
-
-    Used by the frontend register form to give instant feedback before submit.
-    Returns: {"valid": bool, "reason": str | null}
-    """
-    reg = (
-        supabase.table("medical_registry")
-        .select("reg_no, claimed")
-        .eq("reg_no", med_reg_no)
-        .limit(1)
-        .execute()
-    )
-    if not reg.data:
-        return {"valid": False, "reason": "Registration number not found"}
-    if reg.data[0]["claimed"]:
-        return {"valid": False, "reason": "Registration number already claimed"}
-    return {"valid": True, "reason": None}
-
-
 @router.get("/me")
 def get_me(current_user=Depends(get_current_user)):
     payload = dict(current_user)
 
-    # For doctors, enrich the payload with profile fields not stored in the JWT
-    if current_user.get("role") == "doctor" and current_user.get("user_id"):
+    # Enrich the payload with profile fields for doctor and clerk tokens.
+    # The JWT encodes only { sub, user_id, role }; name, email, and the
+    # other profile columns must be fetched from the users table.
+    if current_user.get("role") in {"doctor", "clerk"} and current_user.get("user_id"):
         row = (
             supabase.table("users")
-            .select("specialization, phone")
+            .select("name, email, specialization, phone, med_reg_no")
             .eq("id", current_user["user_id"])
             .limit(1)
             .execute()
         )
         if row.data:
-            payload["specialization"] = row.data[0].get("specialization")
-            payload["phone"] = row.data[0].get("phone")
+            r = row.data[0]
+            payload["name"]           = r.get("name")
+            payload["email"]          = r.get("email")
+            payload["specialization"] = r.get("specialization")
+            payload["phone"]          = r.get("phone")
+            payload["med_reg_no"]     = r.get("med_reg_no")
+
+    # Add convenience aliases so all frontend consumers work without changes:
+    #   currentUser.id       — same integer value as user_id
+    #   currentUser.displayId — human-readable doctor identifier shown in UI
+    user_id = current_user.get("user_id")
+    if user_id is not None:
+        payload["id"] = user_id
+        payload["displayId"] = f"DOC-{user_id}"
 
     return {
         "message": "Authenticated successfully",

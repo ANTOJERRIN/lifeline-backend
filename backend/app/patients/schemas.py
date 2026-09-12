@@ -35,9 +35,26 @@ class PatientProfileResponse(BaseModel):
 
 
 class PatientRegisterRequest(BaseModel):
-    """Body for POST /patient/register — patient claims their account."""
-    lfl_code: str
+    """Body for POST /patient/register — patient self-registers.
+
+    The backend generates a unique LFL code and returns it in the response.
+    """
+    name: str
     password: str
+    phone: str
+    email: str | None = None
+    date_of_birth: str | None = None  # ISO date "YYYY-MM-DD"
+
+
+class PatientRegisterResponse(BaseModel):
+    """Returned on successful patient self-registration."""
+    id: str
+    patient_code: str
+    name: str
+    phone: str
+    email: str | None
+    date_of_birth: str | None
+    created_at: str
 
 
 class PatientLoginRequest(BaseModel):

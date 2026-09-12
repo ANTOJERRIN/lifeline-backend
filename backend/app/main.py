@@ -11,6 +11,7 @@ from app.api.upload import router as upload_router
 from app.timeline.routes import router as timeline_router
 from app.summary.routes import router as summary_router
 from app.vitalis.routes import router as vitalis_router
+from app.auth.audit_routes import audit_router
 from app.auth.routes import router as auth_router
 from app.patients.routes import patients_router, patient_otp_router
 from app.consent.routes import consent_router
@@ -42,6 +43,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
 app.include_router(auth_router)
+app.include_router(audit_router)
 app.include_router(upload_router)
 app.include_router(timeline_router)
 app.include_router(summary_router)

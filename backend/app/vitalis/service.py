@@ -3,6 +3,29 @@ from app.summary.service import generate_summary
 from app.ai.providers.groq_provider import generate
 
 
+def _format_medicines(medicines: list) -> str:
+    """Render a medicines list (strings or structured dicts) as a readable string.
+
+    For dict items the name is shown first, followed by dosage/frequency/duration
+    if present.  Plain strings pass through as-is.
+    """
+    if not medicines:
+        return "None"
+    parts = []
+    for m in medicines:
+        if isinstance(m, dict):
+            name = m.get("name", "")
+            extras = ", ".join(
+                f"{k}: {v}"
+                for k in ("dosage", "frequency", "duration")
+                if (v := m.get(k))
+            )
+            parts.append(f"{name} ({extras})" if extras else name)
+        else:
+            parts.append(str(m))
+    return ", ".join(parts)
+
+
 def generate_vitalis_response(
     patient_id: str,
     question: str,
@@ -40,7 +63,7 @@ Diagnosis:
 {record.get("diagnosis")}
 
 Medicines:
-{record.get("medicines")}
+{_format_medicines(record.get("medicines", []))}
 
 ---
 

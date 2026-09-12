@@ -21,8 +21,10 @@ from app.patients.schemas import (
     PatientProfileResponse,
     PatientProfileUpdate,
     PatientRegisterRequest,
+    PatientRegisterResponse,
     PatientResponse,
 )
+from app.services.audit_service import write_access_log
 from app.utils.limiter import limiter
 
 # ──────────────────────────────────────────────
@@ -68,6 +70,17 @@ def get_patient_by_code(
     patient = patient_service.get_patient_by_code(patient_code)
     if patient is None:
         raise HTTPException(status_code=404, detail="Patient not found")
+
+    # Audit: log only on successful lookup (not on 404).
+    # patient_code is the patient's own public identifier — not sensitive clinical data.
+    write_access_log(
+        actor_role=current_user["role"],
+        action="patient_searched",
+        actor_user_id=current_user["user_id"],
+        patient_id=patient["id"],
+        metadata={"patient_code": patient_code},
+    )
+
     return patient
 
 
@@ -83,6 +96,16 @@ def get_patient_by_id(
     patient = patient_service.get_patient_by_id(patient_id)
     if patient is None:
         raise HTTPException(status_code=404, detail="Patient not found")
+
+    # Audit: log only on successful lookup (not on 404).
+    write_access_log(
+        actor_role=current_user["role"],
+        action="patient_searched",
+        actor_user_id=current_user["user_id"],
+        patient_id=patient["id"],
+        metadata={"lookup": "by_id"},
+    )
+
     return patient
 
 
@@ -151,28 +174,33 @@ def verify_otp(request: Request, body: OtpVerifyRequest):
     )
 
 
-@patient_otp_router.post("/register", response_model=PatientProfileResponse)
-def patient_register(body: PatientRegisterRequest):
-    """Claim a patient account with LFL code + chosen password.
+@patient_otp_router.post("/register", response_model=PatientRegisterResponse, status_code=201)
+@limiter.limit("3/minute")
+def patient_register(request: Request, body: PatientRegisterRequest):
+    """Patient self-registration — creates a new account and returns the generated LFL code.
 
     Public — no authentication required.
-    - 404 if the LFL code is not recognised
-    - 409 if the account is already claimed (password already set)
+    The backend generates a unique LFL-XXXXXX code for the new patient.
+    - 409 if the phone number is already registered
     """
-    patient = patient_service.get_patient_by_code(body.lfl_code)
-    if patient is None:
-        raise HTTPException(status_code=404, detail="Patient not found")
-    if patient.get("password_hash"):
-        raise HTTPException(status_code=409, detail="Account already claimed")
+    # Check for duplicate phone
+    existing = (
+        supabase.table("patients")
+        .select("id")
+        .eq("phone", body.phone)
+        .limit(1)
+        .execute()
+    )
+    if existing.data:
+        raise HTTPException(status_code=409, detail="Phone number already registered")
 
-    supabase.table("patients").update(
-        {"password_hash": hash_password(body.password)}
-    ).eq("id", patient["id"]).execute()
-
-    patient.pop("password_hash", None)
-    # Ensure JSONB defaults are present for the response model
-    patient.setdefault("emergency_contacts", [])
-    patient.setdefault("conditions", [])
+    patient = patient_service.create_patient(
+        name=body.name,
+        phone=body.phone,
+        date_of_birth=body.date_of_birth,
+        password=hash_password(body.password),
+        email=body.email,
+    )
     return patient
 
 

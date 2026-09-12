@@ -15,8 +15,10 @@ from app.utils.logger import logger
 def create_patient(
     name: str,
     phone: str,
-    date_of_birth: str | None,
-    created_by: int,
+    date_of_birth: str | None = None,
+    created_by: int | None = None,
+    password: str | None = None,
+    email: str | None = None,
 ) -> PatientRecord:
     """Insert a new patient row and return it.
 
@@ -33,10 +35,15 @@ def create_patient(
                 "patient_code": code,
                 "name": name,
                 "phone": phone,
-                "created_by": created_by,
             }
+            if created_by is not None:
+                payload["created_by"] = created_by
             if date_of_birth is not None:
                 payload["date_of_birth"] = date_of_birth
+            if password is not None:
+                payload["password_hash"] = password
+            if email is not None:
+                payload["email"] = email
 
             response = (
                 supabase

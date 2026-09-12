@@ -2,13 +2,16 @@ import shutil
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Depends
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, Depends
 
 from app.ai.ocr_manager import extract_text
 from app.ai.ai_manager import extract_medical_data
 from app.ai.parser import parse_ai_response, AIResponseError
 from app.ai.validator import validate_medical_record
-from app.auth.security import require_staff, get_current_user
+from app.auth.security import (
+    get_current_user,
+    require_staff,
+)
 from app.care_plan.service import create_care_plan_item
 from app.database.supabase import supabase
 from app.patients.service import get_patient_by_id
@@ -23,6 +26,7 @@ from app.utils.hash import generate_report_hash
 from app.utils.logger import logger
 
 STORAGE_BUCKET = "medical-reports"
+
 
 router = APIRouter()
 
@@ -53,6 +57,8 @@ def _upload_to_storage(file_path: Path, patient_id: str, record_id: str) -> str:
     return storage_path
 
 
+# ── POST /upload ──────────────────────────────────────────────────────────────
+
 @router.post("/upload")
 async def upload_report(
     patient_id: str = Form(..., description="UUID of the patient this report belongs to"),
@@ -63,11 +69,12 @@ async def upload_report(
     """Upload a medical report for a specific patient.
 
     Accessible by: doctor, clerk.
+    Requires a valid staff JWT (doctor or clerk).
     Runs the full OCR -> AI extraction -> structured record pipeline.
     Deduplicates against existing records for the same patient.
     Stores the original file in Supabase Storage (private bucket).
     """
-    # Validate patient exists before running expensive OCR
+    # ── Validate patient exists before running expensive OCR ──────────────────
     patient = get_patient_by_id(patient_id)
     if patient is None:
         raise HTTPException(status_code=404, detail="Patient not found")
@@ -133,7 +140,6 @@ async def upload_report(
             storage_path = _upload_to_storage(file_path, patient_id, record_id)
         except Exception as exc:
             # Storage failure is non-fatal: the record is still saved without a file_url.
-            # Log the error so ops can investigate and re-upload if needed.
             logger.warning(
                 "Storage upload failed for record {} — continuing without file_url. Error: {}",
                 record_id,
@@ -154,8 +160,6 @@ async def upload_report(
         saved_record = save_medical_record(data)
 
         # Create care plan items for every AI-extracted follow-up.
-        # Each call is idempotent (duplicate-safe) and individually wrapped so
-        # a single failure cannot abort the upload or leave it partially saved.
         follow_ups = data.get("follow_ups") or []
         for follow_up_text in follow_ups:
             try:
@@ -173,7 +177,6 @@ async def upload_report(
                 )
 
         # Audit: record every successful upload against the actor and patient.
-        # write_access_log swallows its own exceptions — cannot crash the upload.
         write_access_log(
             actor_role=current_user["role"],
             action="record_uploaded",
@@ -207,7 +210,18 @@ async def get_medical_records(
     - Clerk token: 403 — clerks cannot read records.
     """
     resolved_patient_id = resolve_patient_id(current_user, patient_id)
-    return get_all_medical_records(resolved_patient_id)
+    records = get_all_medical_records(resolved_patient_id)
+
+    write_access_log(
+        actor_role=current_user["role"],
+        action="records_accessed",
+        actor_user_id=current_user.get("user_id"),
+        actor_patient_id=current_user.get("patient_id"),
+        patient_id=resolved_patient_id,
+        metadata={"record_count": len(records)},
+    )
+
+    return records
 
 
 @router.get("/records/{record_id}/file")
@@ -225,7 +239,6 @@ async def get_record_file(
     Returns:
         { "signed_url": "https://...", "expires_in": 3600 }
     """
-    # Look up the record to get its patient_id and storage path
     result = (
         supabase
         .table("medical_records")
@@ -247,19 +260,11 @@ async def get_record_file(
             detail="No file stored for this record",
         )
 
-    # Enforce the same consent-based access control as GET /medical-records.
-    # For a patient token: resolve_patient_id returns their own patient_id from
-    # the JWT — we then confirm it matches this record's patient_id.
-    # For a doctor token: resolve_patient_id checks consent against the record's
-    # patient_id and raises 403 if it is not approved.
-    # Pass record_patient_id as the param so doctor consent is checked against it.
     resolved = resolve_patient_id(current_user, record_patient_id)
 
-    # Patient guard: the resolved id must match this specific record's owner.
     if resolved != record_patient_id:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    # Generate a 1-hour signed URL from the private bucket
     SIGNED_URL_EXPIRY = 3600
     try:
         signed = (
@@ -281,5 +286,14 @@ async def get_record_file(
             status_code=502,
             detail="Could not generate download URL",
         )
+
+    write_access_log(
+        actor_role=current_user["role"],
+        action="record_file_downloaded",
+        actor_user_id=current_user.get("user_id"),
+        actor_patient_id=current_user.get("patient_id"),
+        patient_id=record_patient_id,
+        metadata={"record_id": record_id},
+    )
 
     return {"signed_url": url, "expires_in": SIGNED_URL_EXPIRY}
