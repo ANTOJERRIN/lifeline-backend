@@ -430,7 +430,7 @@ Logging OCR results
 Handling low-confidence output
 Tesseract Engine
 
-Tesseract performs the actual image-to-text conversion.
+Tesseract performs the actual image-to-text conversion. Install Tesseract on the system PATH, or set the `TESSERACT_CMD` environment variable to the executable path before starting the backend.
 
 The engine returns:
 
